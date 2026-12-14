@@ -1,3 +1,21 @@
+# ---- Stufe 1: WebUI bauen (webui/) ----
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS webui-build
+RUN corepack enable
+WORKDIR /src/webui
+COPY webui/ ./
+RUN pnpm build
+
+# ---- Stufe 2: Server-JAR bauen (server/) ----
+# SUWAYOMI_COMMIT_COUNT ersetzt `git rev-list --count` (im Image gibt es kein .git).
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25.0.5.1_2-jdk-noble AS server-build
+ARG SUWAYOMI_COMMIT_COUNT=0
+ENV SUWAYOMI_COMMIT_COUNT=$SUWAYOMI_COMMIT_COUNT
+WORKDIR /src/server
+COPY server/ ./
+RUN ./gradlew --no-daemon :server:shadowJar && \
+    mkdir -p /out && cp server/build/Suwayomi-Server-*.jar /out/tachidesk_latest.jar
+
+# ---- Stufe 3: Abort-Handler ----
 FROM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
 
 ARG TACHIDESK_ABORT_HANDLER_DOWNLOAD_URL
@@ -63,13 +81,13 @@ RUN userdel -r ubuntu && \
 COPY scripts/create_server_conf.sh /home/suwayomi/create_server_conf.sh
 COPY scripts/startup_script.sh /home/suwayomi/startup_script.sh
 
-ARG TACHIDESK_RELEASE_DOWNLOAD_URL
 # Copy the app into the container
 # then update permissions of files.
 # we grant o+rwx because we need to allow non default UIDs (eg via docker run ... --user)
 # to write to the directory to generate the server.conf
-RUN curl -s --create-dirs -L $TACHIDESK_RELEASE_DOWNLOAD_URL -o /home/suwayomi/startup/tachidesk_latest.jar && \
-    chmod 777 -R /home/suwayomi && \
+COPY --from=server-build /out/tachidesk_latest.jar /home/suwayomi/startup/tachidesk_latest.jar
+COPY --from=webui-build /src/webui/build /opt/webui
+RUN chmod 777 -R /home/suwayomi && \
     chown -R suwayomi:suwayomi /home/suwayomi
 
 ARG BUILD_DATE
@@ -77,10 +95,10 @@ ARG TACHIDESK_RELEASE_TAG
 ARG TACHIDESK_FILENAME
 ARG TACHIDESK_DOCKER_GIT_COMMIT
 LABEL maintainer="suwayomi" \
-      org.opencontainers.image.title="Suwayomi Docker" \
+      org.opencontainers.image.title="Suwayomi Server (monorepo)" \
       org.opencontainers.image.authors="https://github.com/suwayomi" \
-      org.opencontainers.image.url="https://github.com/suwayomi/docker-tachidesk/pkgs/container/tachidesk" \
-      org.opencontainers.image.source="https://github.com/suwayomi/docker-tachidesk" \
+      org.opencontainers.image.url="https://github.com/Eisen-Kaiser/Suwayomi-Server-docker-different" \
+      org.opencontainers.image.source="https://github.com/Eisen-Kaiser/Suwayomi-Server-docker-different" \
       org.opencontainers.image.description="This image is used to start suwayomi server in a container" \
       org.opencontainers.image.vendor="suwayomi" \
       org.opencontainers.image.created=$BUILD_DATE \
@@ -88,10 +106,10 @@ LABEL maintainer="suwayomi" \
       tachidesk.docker_commit=$TACHIDESK_DOCKER_GIT_COMMIT \
       tachidesk.release_tag=$TACHIDESK_RELEASE_TAG \
       tachidesk.filename=$TACHIDESK_FILENAME \
-      download_url=$TACHIDESK_RELEASE_DOWNLOAD_URL \
       org.opencontainers.image.licenses="MPL-2.0"
 
-ENV HOME=/home/suwayomi
+ENV HOME=/home/suwayomi \
+    WEB_UI_FLAVOR=CUSTOM
 # Memory freed by the JDK's native code (image decoding, zlib) otherwise stays in glibc's per-thread arenas and the
 # server's memory keeps growing: limit the arenas, and have the JVM give freed native memory back every minute.
 # G1 also keeps up to 70% of the heap empty, and only shrinks it at the end of a GC cycle, which may not come for hours

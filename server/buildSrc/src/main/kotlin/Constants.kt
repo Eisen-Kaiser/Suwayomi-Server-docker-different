@@ -17,7 +17,8 @@ val webUIRevisionTag = "r3518"
 val webviewJbrRelease = "jbr-release-25.0.4b508.27"
 
 private val getCommitCount = {
-    runCatching {
+    // Docker-Build ohne .git: Zahl kann per Umgebungsvariable geliefert werden
+    System.getenv("SUWAYOMI_COMMIT_COUNT")?.takeIf { it.isNotBlank() } ?: runCatching {
         ProcessBuilder()
             .command("git", "rev-list", "HEAD", "--count")
             .start()
